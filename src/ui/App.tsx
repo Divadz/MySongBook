@@ -42,7 +42,7 @@ import {
 } from '../core/pdfMeta';
 import type { CropScope } from '../render/PdfView';
 import { LibraryPanel } from './LibraryPanel';
-import { SongPages } from '../render/SongPages';
+import { SongPages, hasLayout } from '../render/SongPages';
 import { CheatSheet } from './CheatSheet';
 import { StageControls } from './StageControls';
 import { onStageKey, setStageActive } from '../core/stage';
@@ -116,6 +116,8 @@ const MARGIN_MAX = 20;
 const MARGIN_STEP = 2;
 /** Pincement : délai minimal entre deux remises en page de l'aperçu (e-ink), en ms. */
 const PINCH_REFRESH = 250;
+/** Délai après l'affichage d'un morceau avant de préparer ses voisins dans le set, en ms. */
+const PREFETCH_DELAY = 800;
 /** Sensibilité du pincement : zoom = (écart des doigts)^k ; à 0,5, écarter les doigts deux fois plus agrandit de 41 %. */
 const PINCH_SENSITIVITY = 0.5;
 /** Taille maximale proposée par « Ajuster à la page ». */
@@ -1377,6 +1379,57 @@ ${item.path}` });
   const pageCrop = previewCrop ?? savedCrop;
   // Annotations du morceau choisi : affichées seulement une fois ce morceau à l'écran.
   const shownInk = shown === current ? ink.strokes : [];
+  // Clé de la mise en page : texte, transposition et réglages qui la déterminent.
+  const columnsOf = (m: SongModel['meta']) => (m.columns === 1 || m.columns === 2 ? m.columns : undefined);
+  const layoutKeyOf = (text: string, transpose: number, st: RenderSettings, dev: DeviceSettings, cols: 1 | 2 | undefined) =>
+    JSON.stringify([text, transpose, st, dev, cols ?? 0]);
+  const layoutKey = renderSong && probeScale === null
+    ? layoutKeyOf(renderSource, extraTranspose, effectiveSettings, songDevice, columnsOf(renderSong.meta))
+    : undefined;
+
+  // Set en cours : les morceaux voisins sont mis en page à l'avance, pendant qu'on
+  // joue, pour que le changement de morceau n'ait plus qu'à afficher la page.
+  const [prefetching, setPrefetching] = useState<{ song: SongModel; settings: RenderSettings; device: DeviceSettings; columns?: 1 | 2; key: string } | null>(null);
+  const prefetchDone = useRef<(() => void) | null>(null);
+  const onPrefetchMeasured = useCallback(() => prefetchDone.current?.(), []);
+  useEffect(() => {
+    if (!library || !playingSet || !playing || shown !== current || mode === 'edit') return;
+    let alive = true;
+    const neighbours = [playing.index + 1, playing.index - 1]
+      .map((i) => playingSet.items[i])
+      .flatMap((item) => (item && item.kind !== 'note' ? [SONGS_DIR + item.path] : []))
+      .filter((path) => entries.some((e) => e.path === path && e.kind !== 'pdf'));
+    const timer = window.setTimeout(async () => {
+      for (const path of neighbours) {
+        try {
+          const text = await library.readText(path);
+          if (!alive) return;
+          const model = parseSong(text, 0);
+          const st = applyTextsize(settings, model.meta.textsize, model.meta.textscale);
+          const dev = { ...device, fontScale: songFontScale(device, path) };
+          const key = layoutKeyOf(text, 0, st, dev, columnsOf(model.meta));
+          if (hasLayout(key)) continue;
+          await new Promise<void>((resolve) => {
+            prefetchDone.current = resolve;
+            setPrefetching({ song: model, settings: st, device: dev, columns: columnsOf(model.meta), key });
+          });
+        } catch {
+          // morceau illisible : il sera mesuré à l'ouverture
+        }
+        if (!alive) return;
+      }
+      setPrefetching(null);
+    }, PREFETCH_DELAY);
+    return () => {
+      alive = false;
+      window.clearTimeout(timer);
+      prefetchDone.current?.();
+      prefetchDone.current = null;
+      setPrefetching(null);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [library, playingSet, playing, shown, current, mode, settings, device, entries]);
+
   const canKeepTranspose = extraTranspose !== 0 && library !== null && current?.kind === 'library';
 
   return (
@@ -1671,9 +1724,25 @@ ${item.path}` });
                     onPageCount={onPageCount}
                     columns={renderSong.meta.columns === 1 || renderSong.meta.columns === 2 ? renderSong.meta.columns : undefined}
                     ink={shownInk}
+                    layoutKey={layoutKey}
                   />
                 </div>
               )
+            )}
+            {prefetching && (
+              <div className="page-scaler" style={scalerStyle} aria-hidden>
+                <SongPages
+                  key={prefetching.key}
+                  song={prefetching.song}
+                  settings={prefetching.settings}
+                  device={prefetching.device}
+                  page={0}
+                  onPageCount={onPrefetchMeasured}
+                  columns={prefetching.columns}
+                  layoutKey={prefetching.key}
+                  prefetch
+                />
+              </div>
             )}
             {stage && playingSet && playing && page >= pageCount - 1 && playing.index < playingSet.items.length - 1 && (
               <div className="stage-next">Ensuite : {titleOf(playingSet.items[playing.index + 1])}</div>

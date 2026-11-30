@@ -3,7 +3,7 @@ import type { SongModel } from '../core/song';
 import type { DeviceSettings, RenderSettings } from '../core/settings';
 import { showSectionLabel } from '../core/settings';
 import { buildUnits, fillColumns, packColumns, type Layout, type Unit } from './units';
-import { UnitView } from './UnitView';
+import { UnitView, flushFitLines } from './UnitView';
 import { InkStrokes } from './InkStrokes';
 import type { Stroke } from '../core/ink';
 import './render.css';
@@ -22,7 +22,26 @@ interface Props {
   columns?: 1 | 2;
   /** Annotations au stylet, rattachées aux lignes du fichier. */
   ink?: Stroke[];
+  /**
+   * Identifie le texte et les réglages du morceau : la mise en page calculée est
+   * gardée sous cette clé, et réutilisée sans nouvelle mesure (morceau préparé
+   * à l'avance, ou déjà affiché).
+   */
+  layoutKey?: string;
+  /** Préparation à l'avance : mesure seulement, sans afficher de page. */
+  prefetch?: boolean;
 }
+
+/** Mises en page déjà calculées, par clé de morceau (les plus récentes). */
+const layoutCache = new Map<string, Layout>();
+const LAYOUT_CACHE_SIZE = 12;
+function remember(key: string, l: Layout) {
+  layoutCache.delete(key);
+  layoutCache.set(key, l);
+  while (layoutCache.size > LAYOUT_CACHE_SIZE) layoutCache.delete(layoutCache.keys().next().value as string);
+}
+/** Mise en page déjà calculée pour cette clé ? */
+export const hasLayout = (key: string) => layoutCache.has(key);
 
 /**
  * Rend un morceau en pages. Première passe : toutes les unités sont rendues
@@ -78,7 +97,7 @@ function lineExtent(unit: HTMLElement | undefined, within?: string): number {
   return right - left;
 }
 
-export function SongPages({ song, settings, device, page, onPageCount, columns: forced, ink = [] }: Props) {
+export function SongPages({ song, settings, device, page, onPageCount, columns: forced, ink = [], layoutKey, prefetch = false }: Props) {
   const innerW = device.pageWidth - 2 * device.margin;
   const innerH = device.pageHeight - 2 * device.margin;
   const widthFor = (n: number) => (innerW - settings.columnGap * (n - 1)) / n;
@@ -92,10 +111,21 @@ export function SongPages({ song, settings, device, page, onPageCount, columns: 
   const halfRef = useRef<HTMLDivElement>(null);
   const [layout, setLayout] = useState<Layout>([]);
   const [tick, setTick] = useState(0);
+  // Images et portées changent de hauteur en se chargeant : toujours mesurées.
+  const cacheable = !!layoutKey && !units.some((u) => u.kind === 'image' || u.kind === 'abc');
+  // Consulté à l'arrivée d'un morceau seulement : une fois mesuré ici, le morceau
+  // continue d'être remesuré normalement (polices chargées après coup, etc.).
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const cached = useMemo(() => (cacheable && !prefetch ? layoutCache.get(layoutKey) : undefined), [layoutKey]);
+  // Mise en page reprise du cache : nombre de pages annoncé sans rien mesurer.
+  useLayoutEffect(() => {
+    if (cached) onPageCount(cached.length, device.fontScale);
+  }, [cached, device.fontScale, onPageCount]);
 
   useLayoutEffect(() => {
     const full = fullRef.current;
-    if (!full) return;
+    if (!full) return; // (pas de conteneurs de mesure quand la mise en page vient du cache)
+    flushFitLines(); // lignes réduites avant de mesurer
     const columnHeight = innerH * MM_TO_PX;
     let l: Layout;
     if (forced) {
@@ -121,10 +151,11 @@ export function SongPages({ song, settings, device, page, onPageCount, columns: 
         if (two.length < l.length) l = two;
       }
     }
+    if (cacheable) remember(layoutKey, l);
     setLayout(l);
     onPageCount(l.length, device.fontScale);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [units, settings, device, forced, innerH, innerW, tick, onPageCount]);
+  }, [units, settings, device, forced, innerH, innerW, tick, onPageCount, !!cached]);
 
   const bump = () => setTick((t) => t + 1);
   useLayoutEffect(() => {
@@ -140,7 +171,8 @@ export function SongPages({ song, settings, device, page, onPageCount, columns: 
   }, []);
   const common = { settings, device, transpose: song.totalTranspose };
 
-  const current = layout[Math.min(page, Math.max(0, layout.length - 1))] ?? [];
+  const shownLayout = cached ?? layout;
+  const current = shownLayout[Math.min(page, Math.max(0, shownLayout.length - 1))] ?? [];
 
   // Traits par ligne du fichier ; ceux dont la ligne n'est pas affichée (libellé
   // masqué, morceau réécrit) vont sur la ligne affichée suivante, ou à défaut sur
@@ -168,7 +200,7 @@ export function SongPages({ song, settings, device, page, onPageCount, columns: 
 
   return (
     <>
-      {[1, 2].map((n) => (
+      {!cached && [1, 2].map((n) => (
         <div key={n} className="measure" ref={n === 1 ? fullRef : halfRef} style={{ width: `${widthFor(n)}mm` }} aria-hidden>
           {units.map((u) => (
             <div key={u.id} className="unit">
@@ -177,7 +209,7 @@ export function SongPages({ song, settings, device, page, onPageCount, columns: 
           ))}
         </div>
       ))}
-      <div
+      {!prefetch && <div
         className="page"
         style={{
           width: `${device.pageWidth}mm`,
@@ -202,9 +234,9 @@ export function SongPages({ song, settings, device, page, onPageCount, columns: 
           </div>
         ))}
         <div className="page-number">
-          {Math.min(page + 1, layout.length)} / {layout.length}
+          {Math.min(page + 1, shownLayout.length)} / {shownLayout.length}
         </div>
-      </div>
+      </div>}
     </>
   );
 }

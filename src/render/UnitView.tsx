@@ -115,23 +115,53 @@ function GridRowView({ row, layout, style }: { row: GridRow; layout: GridLayout;
 const LONG_LINE_MIN = 0.75;
 
 /**
+ * Lignes à ajuster, traitées ensemble : mesurer chaque ligne juste après avoir
+ * changé son style obligerait le navigateur à recalculer toute la page pour
+ * chacune (des centaines de fois par morceau, très lent sur la tablette). On
+ * change donc tous les styles, puis on lit toutes les largeurs en une seule
+ * mise en page, puis on applique les réductions.
+ */
+const pendingFit = new Set<HTMLDivElement>();
+let fitScheduled = false;
+
+/** Ajuste les lignes en attente ; appelé avant toute mesure de mise en page, sinon juste avant l'affichage. */
+export function flushFitLines() {
+  fitScheduled = false;
+  if (pendingFit.size === 0) return;
+  const els = [...pendingFit].filter((el) => el.isConnected);
+  pendingFit.clear();
+  for (const el of els) {
+    el.style.zoom = '';
+    el.style.flexWrap = 'nowrap';
+  }
+  const sizes = els.map((el) => [el.scrollWidth, el.clientWidth] as const);
+  els.forEach((el, i) => {
+    el.style.flexWrap = '';
+    const [natural, available] = sizes[i];
+    if (available > 0 && natural > available + 0.5) el.style.zoom = String(Math.max(LONG_LINE_MIN, available / natural));
+  });
+}
+
+/**
  * Ligne paroles et accords. Si elle dépasse la colonne et que le réglage le
  * demande, elle est réduite (jusqu'à 75 %) pour tenir sur une ligne ; au-delà,
  * elle passe à la ligne, déjà réduite. Le réglage est appliqué avant les
- * mesures de mise en page (effet de mise en page du composant enfant).
+ * mesures de mise en page (flushFitLines, appelé par la mise en page).
  */
 function FitLine({ shrink, className, style, children }: { shrink: boolean; className: string; style: React.CSSProperties; children: React.ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    el.style.zoom = '';
-    if (!shrink) return;
-    el.style.flexWrap = 'nowrap';
-    const natural = el.scrollWidth;
-    const available = el.clientWidth;
-    el.style.flexWrap = '';
-    if (available > 0 && natural > available + 0.5) el.style.zoom = String(Math.max(LONG_LINE_MIN, available / natural));
+    if (!shrink) {
+      el.style.zoom = '';
+      return;
+    }
+    pendingFit.add(el);
+    if (!fitScheduled) {
+      fitScheduled = true;
+      queueMicrotask(flushFitLines);
+    }
   });
   return (
     <div ref={ref} className={className} style={style}>
