@@ -116,6 +116,8 @@ const MARGIN_MAX = 20;
 const MARGIN_STEP = 2;
 /** Pincement : délai minimal entre deux remises en page de l'aperçu (e-ink), en ms. */
 const PINCH_REFRESH = 250;
+/** Sensibilité du pincement : zoom = (écart des doigts)^k ; à 0,5, écarter les doigts deux fois plus agrandit de 41 %. */
+const PINCH_SENSITIVITY = 0.5;
 /** Taille maximale proposée par « Ajuster à la page ». */
 const FIT_MAX = 2;
 
@@ -1261,7 +1263,7 @@ ${item.path}` });
     p.points.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (p.points.size !== 2 || p.start <= 0) return;
     const g = pinchGeometry();
-    const ratio = g.distance / p.start;
+    const ratio = (g.distance / p.start) ** PINCH_SENSITIVITY;
     if (isPdf && p.frame) {
       p.crop = zoomCrop(p.baseCrop, ratio, fraction(p.from, p.frame), fraction(g.center, p.frame));
       showZoom(pdfLabel(p.crop));
