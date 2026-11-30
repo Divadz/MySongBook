@@ -145,6 +145,9 @@ export function App() {
    * remis en page avec le zoom du nouveau avant de disparaître.
    */
   const [shown, setShown] = useState<Current | null>(null);
+  /** Le morceau choisi est-il celui à l'écran ? (pour les mesures de pages, hors rendu) */
+  const shownIsCurrent = useRef(false);
+  shownIsCurrent.current = shown === current;
   /** Page à rouvrir au démarrage (reprise), jusqu'à ce que le morceau soit mis en page. */
   const resumePage = useRef<number | null>(null);
   const resumeArmed = useRef(false);
@@ -645,19 +648,22 @@ ${item.path}` });
   };
 
   // --- Analyse et rendu -----------------------------------------------------
-  // Le rendu suit la frappe sans la ralentir.
+  // Le rendu suit la frappe sans la ralentir. Un morceau tout juste chargé (texte égal
+  // au fichier) est rendu sans délai : différé, l'ancien resterait affiché un instant
+  // avec le zoom et la page du nouveau.
   const deferredSource = useDeferredValue(source);
+  const renderSource = source === savedSource ? source : deferredSource;
   const parsed = useMemo<{ song: SongModel | null; error: string | null }>(() => {
-    if (!deferredSource) return { song: null, error: null };
+    if (!renderSource) return { song: null, error: null };
     try {
-      const s = parseSong(deferredSource, extraTranspose);
+      const s = parseSong(renderSource, extraTranspose);
       lastGood.current = s;
       return { song: s, error: null };
     } catch (e) {
       // Pendant la frappe le texte peut être momentanément invalide : on garde le dernier rendu correct.
       return { song: lastGood.current, error: (e as Error).message };
     }
-  }, [deferredSource, extraTranspose]);
+  }, [renderSource, extraTranspose]);
   const song = parsed.song;
 
   // Images : chemin relatif au morceau, puis au dossier images/, puis à la racine.
@@ -856,7 +862,10 @@ ${item.path}` });
       setPage(Math.min(resume, Math.max(0, n - 1)));
       return;
     }
-    setPage((p) => (wantLastPage.current ? Math.max(0, n - 1) : Math.min(p, Math.max(0, n - 1))));
+    // « Dernière page » ne vaut que pour le morceau demandé : l'ancien, encore à l'écran
+    // et parfois remesuré pendant le chargement, ne doit pas sauter à sa dernière page.
+    const last = wantLastPage.current && shownIsCurrent.current;
+    setPage((p) => (last ? Math.max(0, n - 1) : Math.min(p, Math.max(0, n - 1))));
   }, []);
 
   const onViewportClick = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -1366,6 +1375,8 @@ ${item.path}` });
   const scalerStyle = { transform: `scale(${scale})`, '--hair': `${Math.max(1, 1 / scale)}px` } as React.CSSProperties;
   const savedCrop = useMemo(() => cropForPage(pdfMeta, page), [pdfMeta, page]);
   const pageCrop = previewCrop ?? savedCrop;
+  // Annotations du morceau choisi : affichées seulement une fois ce morceau à l'écran.
+  const shownInk = shown === current ? ink.strokes : [];
   const canKeepTranspose = extraTranspose !== 0 && library !== null && current?.kind === 'library';
 
   return (
@@ -1645,7 +1656,7 @@ ${item.path}` });
                     onPageCount={onPageCount}
                     cropping={cropping}
                     onCropDone={finishCrop}
-                    ink={ink.strokes.filter((s) => s.anchor.page === page + 1)}
+                    ink={shownInk.filter((s) => s.anchor.page === page + 1)}
                   />
                 </div>
               )
@@ -1659,7 +1670,7 @@ ${item.path}` });
                     page={page}
                     onPageCount={onPageCount}
                     columns={renderSong.meta.columns === 1 || renderSong.meta.columns === 2 ? renderSong.meta.columns : undefined}
-                    ink={ink.strokes}
+                    ink={shownInk}
                   />
                 </div>
               )
