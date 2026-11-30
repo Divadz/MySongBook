@@ -165,7 +165,7 @@ export const defaultRenderSettings: RenderSettings = {
 export const defaultDeviceSettings: DeviceSettings = {
   pageWidth: 210,
   pageHeight: 297,
-  margin: 12,
+  margin: 8,
   fontScale: 1,
   songZoom: {},
 };

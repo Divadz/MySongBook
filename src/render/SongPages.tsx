@@ -142,14 +142,16 @@ export function SongPages({ song, settings, device, page, onPageCount, columns: 
 
   const current = layout[Math.min(page, Math.max(0, layout.length - 1))] ?? [];
 
-  // Traits par ligne du fichier ; ceux dont la ligne n'existe plus (morceau réécrit)
-  // vont sur la dernière unité, pour rester visibles et pouvoir être effacés.
+  // Traits par ligne du fichier ; ceux dont la ligne n'est pas affichée (libellé
+  // masqué, morceau réécrit) vont sur la ligne affichée suivante, ou à défaut sur
+  // la dernière, pour rester visibles et pouvoir être effacés.
   const inkByLine = useMemo(() => {
-    const lines = new Set(units.map((u) => u.source).filter((n): n is number => n !== undefined));
-    const lastLine = units.reduce((m, u) => (u.source !== undefined ? u.source : m), 0);
+    const sorted = [...new Set(units.map((u) => u.source).filter((n): n is number => n !== undefined))].sort((a, b) => a - b);
+    const lastLine = sorted[sorted.length - 1] ?? 0;
     const map = new Map<number, Stroke[]>();
     for (const s of ink) {
-      const line = s.anchor.line !== undefined && lines.has(s.anchor.line) ? s.anchor.line : lastLine;
+      const at = s.anchor.line;
+      const line = at === undefined ? lastLine : (sorted.find((n) => n >= at) ?? lastLine);
       map.set(line, [...(map.get(line) ?? []), s]);
     }
     return map;

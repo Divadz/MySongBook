@@ -80,10 +80,42 @@ interface SampleEntry {
 }
 
 const MM_TO_PX = 96 / 25.4;
+
+/** Position à la fermeture de l'appli, pour la rouvrir au même endroit (stockage de l'appareil). */
+interface Resume {
+  path?: string;
+  playing?: { file: string; index: number };
+  page: number;
+}
+const RESUME_KEY = 'mysongbook.resume';
+function loadResume(): Resume | null {
+  try {
+    const r = JSON.parse(localStorage.getItem(RESUME_KEY) ?? 'null') as Resume | null;
+    if (!r || typeof r !== 'object') return null;
+    const playing =
+      r.playing && typeof r.playing.file === 'string' && Number.isInteger(r.playing.index) ? r.playing : undefined;
+    return { path: typeof r.path === 'string' ? r.path : undefined, playing, page: Number.isInteger(r.page) && r.page > 0 ? r.page : 0 };
+  } catch {
+    return null;
+  }
+}
+function saveResume(r: Resume) {
+  try {
+    localStorage.setItem(RESUME_KEY, JSON.stringify(r));
+  } catch {
+    /* stockage indisponible : pas de reprise */
+  }
+}
 /** Agrandissement par défaut de l'interface sur écran tactile (comme --ui-zoom dans app.css). */
 const UI_ZOOM_TOUCH = 2.9;
 const UI_SCALE_MIN = 0.5;
 const UI_SCALE_MAX = 1.3;
+/** Marge de page réglable dans le menu, en mm. */
+const MARGIN_MIN = 0;
+const MARGIN_MAX = 20;
+const MARGIN_STEP = 2;
+/** Pincement : délai minimal entre deux remises en page de l'aperçu (e-ink), en ms. */
+const PINCH_REFRESH = 250;
 /** Taille maximale proposée par « Ajuster à la page ». */
 const FIT_MAX = 2;
 
@@ -104,6 +136,9 @@ export function App() {
     | { kind: 'library' | 'sample'; path: string }
     | { kind: 'note' | 'scratch'; path: string; text: string };
   const [current, setCurrent] = useState<Current | null>(null);
+  /** Page à rouvrir au démarrage (reprise), jusqu'à ce que le morceau soit mis en page. */
+  const resumePage = useRef<number | null>(null);
+  const resumeArmed = useRef(false);
 
   // --- Sets -----------------------------------------------------------------
   const [sets, setSets] = useState<Setlist[]>([]);
@@ -304,7 +339,27 @@ export function App() {
       return [] as SongEntry[];
     });
     setEntries(list);
-    setSets(await scanSets(lib).catch(() => [] as Setlist[]));
+    const setList = await scanSets(lib).catch(() => [] as Setlist[]);
+    setSets(setList);
+    // Reprise là où l'appli s'était arrêtée : set en cours, morceau, page.
+    const saved = loadResume();
+    const set = saved?.playing && setList.find((x) => x.file === saved.playing!.file);
+    const item = set ? set.items[saved!.playing!.index] : undefined;
+    if (saved && set && item) {
+      resumePage.current = saved.page;
+      setPlaying({ file: set.file, index: saved.playing!.index });
+      if (item.kind === 'note') setCurrent({ kind: 'note', path: `${set.file}#${saved.playing!.index}`, text: item.text });
+      else if (list.some((e) => e.path === SONGS_DIR + item.path)) setCurrent({ kind: 'library', path: SONGS_DIR + item.path });
+      else setCurrent({ kind: 'note', path: `${set.file}#${saved.playing!.index}`, text: `Morceau introuvable
+${item.path}` });
+      setSidebarTab('sets');
+      return;
+    }
+    if (saved?.path && list.some((e) => e.path === saved.path)) {
+      resumePage.current = saved.page;
+      setCurrent({ kind: 'library', path: saved.path });
+      return;
+    }
     const first = [...list].sort((a, b) => a.title.localeCompare(b.title, 'fr'))[0];
     if (first) setCurrent({ kind: 'library', path: first.path });
   };
@@ -395,7 +450,11 @@ export function App() {
         setSource(t);
         setSavedSource(t);
         setExtraTranspose(0);
-        setPage(0);
+        setPage(resumePage.current ?? 0);
+        if (resumePage.current !== null) {
+          resumeArmed.current = true;
+          window.setTimeout(() => (resumePage.current = null), 3000);
+        }
         lastGood.current = null;
         setMode((m) => (current.kind === 'note' ? 'read' : m));
       })
@@ -658,6 +717,13 @@ export function App() {
   }, [device, stage]);
 
   const pageRef = useRef(page);
+  // Position enregistrée pour la reprise : seulement une fois la bibliothèque ouverte
+  // et le morceau à reprendre chargé (sinon l'écran de démarrage l'écraserait).
+  useEffect(() => {
+    if (!library || !current || resumePage.current !== null) return;
+    if (playing) saveResume({ playing, path: current.kind === 'library' ? current.path : undefined, page });
+    else if (current.kind === 'library') saveResume({ path: current.path, page });
+  }, [library, current, playing, page]);
   pageRef.current = page;
   const setNavRef = useRef<{ set?: Setlist; index: number }>({ index: 0 });
   setNavRef.current = { set: playingSet, index: playing?.index ?? 0 };
@@ -770,6 +836,14 @@ export function App() {
       }
     }
     setPageCount(n);
+    const resume = resumePage.current;
+    // Seulement une fois le morceau à reprendre chargé (pas l'écran précédent, encore mesuré).
+    if (resume !== null && resumeArmed.current) {
+      // Page reprise au démarrage : gardée le temps que la mise en page se stabilise (polices).
+      if (n > resume) resumePage.current = null;
+      setPage(Math.min(resume, Math.max(0, n - 1)));
+      return;
+    }
     setPage((p) => (wantLastPage.current ? Math.max(0, n - 1) : Math.min(p, Math.max(0, n - 1))));
   }, []);
 
@@ -944,10 +1018,12 @@ export function App() {
       try {
         await saveDeviceSettings(library, await deviceNameRef.current, next);
       } catch {
-        flash('Zoom non enregistré dans la bibliothèque.');
+        flash('Réglage de l’appareil non enregistré dans la bibliothèque.');
       }
     }, 800);
   };
+  /** Marge de la page sur cet appareil (enregistrée avec son zoom). */
+  const setMargin = (mm: number) => storeDevice({ ...device, margin: Math.min(MARGIN_MAX, Math.max(MARGIN_MIN, mm)) });
   // Morceau renommé ou déplacé hors de l'appli : son zoom suit le nouveau chemin.
   useEffect(() => {
     if (!library) return;
@@ -1023,10 +1099,11 @@ export function App() {
   const pdfFrame = () => viewportRef.current?.querySelector('.pdf-frame')?.getBoundingClientRect() ?? null;
   const fraction = (pt: { x: number; y: number }, r: DOMRect) => ({ x: (pt.x - r.left) / r.width, y: (pt.y - r.top) / r.height });
 
-  // Pincement à deux doigts : aperçu de la valeur pendant le geste, mise en page au
-  // lâcher (repaginer ou redessiner le PDF à chaque mouvement serait trop lent sur l'e-ink).
-  // Texte : facteur d'échelle de l'appareil. PDF : recadrage autour des doigts, qui
-  // suit aussi leur déplacement.
+  // Pincement à deux doigts : le morceau est remis en page pendant le geste, au plus
+  // toutes les PINCH_REFRESH ms (repaginer ou redessiner le PDF à chaque mouvement
+  // serait trop lent sur l'e-ink) ; la valeur n'est enregistrée qu'au lâcher.
+  // Texte : taille du morceau. PDF : recadrage autour des doigts, qui suit aussi
+  // leur déplacement.
   const pinch = useRef({
     points: new Map<number, { x: number; y: number }>(),
     start: 0,
@@ -1037,7 +1114,25 @@ export function App() {
     baseCrop: FULL_PAGE,
     crop: FULL_PAGE,
     quietUntil: 0,
+    /** Dernier aperçu affiché, et aperçu en attente. */
+    shownAt: 0,
+    timer: 0,
   });
+  const [previewCrop, setPreviewCrop] = useState<Crop | null>(null);
+  /** Aperçu du zoom en cours de pincement : tout de suite, ou dès que le délai minimal est passé. */
+  const previewPinch = () => {
+    const p = pinch.current;
+    window.clearTimeout(p.timer);
+    const show = () => {
+      p.shownAt = Date.now();
+      if (p.start <= 0) return;
+      if (isPdf) setPreviewCrop(p.crop);
+      else setProbeScale(p.scale);
+    };
+    const wait = p.shownAt + PINCH_REFRESH - Date.now();
+    if (wait <= 0) show();
+    else p.timer = window.setTimeout(show, wait);
+  };
   const pinchGeometry = () => {
     const [a, b] = [...pinch.current.points.values()];
     return { distance: Math.hypot(a.x - b.x, a.y - b.y), center: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } };
@@ -1154,9 +1249,10 @@ export function App() {
       p.baseCrop = p.crop = pageCrop;
       showZoom(pdfLabel(pageCrop));
     } else {
-      p.baseScale = p.scale = songScale;
-      showZoom(textLabel(songScale));
+      p.baseScale = p.scale = songFontScale(device, zoomKey);
+      showZoom(textLabel(p.scale));
     }
+    p.shownAt = Date.now();
   };
   const onPointerMove = (e: React.PointerEvent) => {
     if (onInkMove(e)) return;
@@ -1169,11 +1265,13 @@ export function App() {
     if (isPdf && p.frame) {
       p.crop = zoomCrop(p.baseCrop, ratio, fraction(p.from, p.frame), fraction(g.center, p.frame));
       showZoom(pdfLabel(p.crop));
+      previewPinch();
     } else {
       const value = clampFontScale(p.baseScale * ratio);
       if (value !== p.scale) {
         p.scale = value;
         showZoom(textLabel(value));
+        previewPinch();
       }
     }
   };
@@ -1185,11 +1283,14 @@ export function App() {
     // Fin du geste : le tap qui suit le lâcher ne doit pas tourner la page.
     p.start = 0;
     p.quietUntil = Date.now() + 500;
+    window.clearTimeout(p.timer);
+    setPreviewCrop(null);
+    setProbeScale(null);
     if (isPdf) {
       if (p.crop !== p.baseCrop) setPdfZoom(p.crop);
       showZoom(pdfLabel(p.crop), 1200);
     } else {
-      if (p.scale !== songScale) setFontScale(p.scale);
+      if (p.scale !== songFontScale(device, zoomKey)) setFontScale(p.scale);
       showZoom(textLabel(p.scale), 1200);
     }
   };
@@ -1250,7 +1351,8 @@ export function App() {
   /** Zoom en mode scène : taille du texte d'un morceau ChordPro, recadrage d'un PDF. */
   const canZoom = stage && current?.kind !== 'note';
   const scalerStyle = { transform: `scale(${scale})`, '--hair': `${Math.max(1, 1 / scale)}px` } as React.CSSProperties;
-  const pageCrop = useMemo(() => cropForPage(pdfMeta, page), [pdfMeta, page]);
+  const savedCrop = useMemo(() => cropForPage(pdfMeta, page), [pdfMeta, page]);
+  const pageCrop = previewCrop ?? savedCrop;
   const canKeepTranspose = extraTranspose !== 0 && library !== null && current?.kind === 'library';
 
   return (
@@ -1371,6 +1473,15 @@ export function App() {
         <button className="sidebar-button" onClick={() => setShowSettings(true)}>
           Réglages d’affichage…
         </button>
+        <div className="sidebar-ui-scale" title="Marge autour de la page, sur cet appareil">
+          <span>Marges {device.margin} mm</span>
+          <button onClick={() => setMargin(device.margin - MARGIN_STEP)} disabled={device.margin <= MARGIN_MIN} aria-label="Réduire les marges">
+            −
+          </button>
+          <button onClick={() => setMargin(device.margin + MARGIN_STEP)} disabled={device.margin >= MARGIN_MAX} aria-label="Agrandir les marges">
+            +
+          </button>
+        </div>
         {touchScreen && (
           <div className="sidebar-ui-scale">
             <span>Interface {Math.round(uiScale * 100)} %</span>

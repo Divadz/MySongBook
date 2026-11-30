@@ -57,14 +57,15 @@ export function buildUnits(meta: SongMeta, blocks: Block[], showLabels: (type: s
         const label = block.label ?? defaultLabel(block.type);
         if (label && showLabels(block.type)) units.push({ id: `${id}h`, kind: 'header', type: block.type, label, source: block.source });
         const grid = block.type === 'grid' ? gridLayout(block.lines) : undefined;
-        block.lines.forEach((line, li) => {
+        const lines = block.lines.filter((l) => !(l.kind === 'comment' && hiddenLabel(l.text, showLabels)));
+        lines.forEach((line, li) => {
           units.push({
             id: `${id}l${li}`,
             kind: 'line',
             type: block.type,
             line,
             first: li === 0,
-            last: li === block.lines.length - 1,
+            last: li === lines.length - 1,
             grid,
             source: line.source,
           });
@@ -81,6 +82,7 @@ export function buildUnits(meta: SongMeta, blocks: Block[], showLabels: (type: s
         units.push({ id, kind: 'image', src: block.src, width: block.width, source: block.source });
         break;
       case 'comment':
+        if (hiddenLabel(block.text, showLabels)) break;
         units.push({ id, kind: 'comment', text: block.text, style: block.style, source: block.source });
         break;
       case 'new_page':
@@ -90,6 +92,27 @@ export function buildUnits(meta: SongMeta, blocks: Block[], showLabels: (type: s
     }
   });
   return units;
+}
+
+/**
+ * Libellé de section écrit en commentaire, à la manière de SongbookPro :
+ * « {c: Verse 1} », « {c: Chorus} », « {c: Intro} ». Seul le nom de section
+ * (suivi éventuellement d'un numéro) compte : « {c: Refrain x2} » ou
+ * « {c: Chorus (piano seul)} » restent des indications toujours affichées.
+ * Rend le type de section dont la case « libellé » s'applique, sinon null.
+ */
+const LABEL_RE =
+  /^(?:(?:final|last|end|main|keyboard|piano|bass|guitar)\s+)?(?:(chorus|refrain)|(bridge|pont|middle(?:[ -]?(?:8|eight|section))?|mid-section)|(verses?|couplets?|intro|outro|pr[eé]-?(?:chorus|refrain)|interlude|instrumental|solo|riff|coda|end|fin|break|final|ending|turnaround|r[eé]citatif))(?:\s*\d+)?\s*:?$/i;
+
+export function commentLabelType(text: string): 'chorus' | 'bridge' | 'verse' | null {
+  const m = LABEL_RE.exec(text.trim());
+  if (!m) return null;
+  return m[1] ? 'chorus' : m[2] ? 'bridge' : 'verse';
+}
+
+function hiddenLabel(text: string, showLabels: (type: string) => boolean): boolean {
+  const type = commentLabelType(text);
+  return type !== null && !showLabels(type);
 }
 
 function defaultLabel(type: string): string {
