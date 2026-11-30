@@ -90,6 +90,12 @@
 .u-line.chords-only .pair {
   padding-right: 0.6em;
 }
+/* Dernier bloc : pas d'espace après. La largeur d'une colonne vient du bord droit
+   du texte ; un espace final la dépasserait et renverrait le dernier bloc à la ligne. */
+.u-line .pair:last-child,
+.u-line .pair:last-child .chord {
+  padding-right: 0;
+}
 .u-line .lyrics {
   min-height: 1em;
 }
