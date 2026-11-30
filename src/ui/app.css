@@ -1204,17 +1204,18 @@ body,
 .app.stage .stage-burger {
   display: block;
   position: fixed;
-  top: 8px;
-  left: 8px;
+  top: 4px;
+  left: 4px;
   z-index: 40;
-  width: 64px;
-  height: 64px;
-  font-size: 36px;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  font-size: 26px;
   line-height: 1;
   color: #000;
   background: #fff;
-  border: 2px solid #000;
-  border-radius: 8px;
+  border: 1.5px solid #000;
+  border-radius: 6px;
 }
 .app.stage.menu .toolbar {
   display: flex;

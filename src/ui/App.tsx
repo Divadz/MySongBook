@@ -41,7 +41,7 @@ import {
   type PdfMeta,
 } from '../core/pdfMeta';
 import type { CropScope } from '../render/PdfView';
-import { LibraryPanel } from './LibraryPanel';
+import { LibraryPanel, compareSongs, type SortKey } from './LibraryPanel';
 import { SongPages, hasLayout } from '../render/SongPages';
 import { CheatSheet } from './CheatSheet';
 import { StageControls } from './StageControls';
@@ -613,6 +613,18 @@ ${item.path}` });
   };
 
   const playingSet = playing ? sets.find((s) => s.file === playing.file) : undefined;
+
+  // Hors set, un morceau de la bibliothèque a pour voisins ceux de son dossier, dans
+  // l'ordre de la liste : taper à droite ou à gauche passe de l'un à l'autre.
+  const [libSort, setLibSort] = useState<SortKey>('title');
+  const folderNav = useMemo(() => {
+    if (playing || current?.kind !== 'library') return null;
+    const entry = entries.find((e) => e.path === current.path);
+    if (!entry) return null;
+    const list = entries.filter((e) => e.folder === entry.folder).sort(compareSongs(libSort));
+    const i = list.findIndex((e) => e.path === entry.path);
+    return { prev: list[i - 1] as SongEntry | undefined, next: list[i + 1] as SongEntry | undefined };
+  }, [playing, current, entries, libSort]);
   const titleOf = (item: Setlist['items'][number] | undefined): string => {
     if (!item) return '';
     if (item.kind === 'note') return item.text.split('\n')[0];
@@ -747,6 +759,16 @@ ${item.path}` });
   pageRef.current = page;
   const setNavRef = useRef<{ set?: Setlist; index: number }>({ index: 0 });
   setNavRef.current = { set: playingSet, index: playing?.index ?? 0 };
+  const folderNavRef = useRef(folderNav);
+  folderNavRef.current = folderNav;
+  /** Morceau voisin dans le dossier (hors set) : sur sa première page, ou sa dernière en revenant. */
+  const openInFolder = async (path: string, edge: 'first' | 'last') => {
+    await saveIfNeeded();
+    wantLastPage.current = edge === 'last';
+    setCurrent({ kind: 'library', path });
+  };
+  const openInFolderRef = useRef(openInFolder);
+  openInFolderRef.current = openInFolder;
   const playItemRef = useRef(playItem);
   playItemRef.current = playItem;
 
@@ -754,13 +776,23 @@ ${item.path}` });
     wantLastPage.current = false;
     if (pageRef.current < pageCount - 1) return setPage(pageRef.current + 1);
     const { set, index } = setNavRef.current;
-    if (set && index < set.items.length - 1) playItemRef.current(set, index + 1, 'first');
+    if (set) {
+      if (index < set.items.length - 1) playItemRef.current(set, index + 1, 'first');
+      return;
+    }
+    const f = folderNavRef.current;
+    if (f?.next) openInFolderRef.current(f.next.path, 'first');
   }, [pageCount]);
   const prev = useCallback(() => {
     wantLastPage.current = false;
     if (pageRef.current > 0) return setPage(pageRef.current - 1);
     const { set, index } = setNavRef.current;
-    if (set && index > 0) playItemRef.current(set, index - 1, 'last');
+    if (set) {
+      if (index > 0) playItemRef.current(set, index - 1, 'last');
+      return;
+    }
+    const f = folderNavRef.current;
+    if (f?.prev) openInFolderRef.current(f.prev.path, 'last');
   }, []);
 
   useEffect(() => {
@@ -1431,12 +1463,16 @@ ${item.path}` });
   const prefetchDone = useRef<(() => void) | null>(null);
   const onPrefetchMeasured = useCallback(() => prefetchDone.current?.(), []);
   useEffect(() => {
-    if (!library || !playingSet || !playing || shown !== current || mode === 'edit') return;
+    if (!library || shown !== current || mode === 'edit') return;
+    const inSet = playingSet && playing
+      ? [playing.index + 1, playing.index - 1]
+          .map((i) => playingSet.items[i])
+          .flatMap((item) => (item && item.kind !== 'note' ? [SONGS_DIR + item.path] : []))
+      : [];
+    const inFolder = folderNav ? [folderNav.next?.path, folderNav.prev?.path].filter((p): p is string => !!p) : [];
+    const neighbours = (playingSet ? inSet : inFolder).filter((path) => entries.some((e) => e.path === path && e.kind !== 'pdf'));
+    if (neighbours.length === 0) return;
     let alive = true;
-    const neighbours = [playing.index + 1, playing.index - 1]
-      .map((i) => playingSet.items[i])
-      .flatMap((item) => (item && item.kind !== 'note' ? [SONGS_DIR + item.path] : []))
-      .filter((path) => entries.some((e) => e.path === path && e.kind !== 'pdf'));
     const timer = window.setTimeout(async () => {
       for (const path of neighbours) {
         try {
@@ -1466,7 +1502,7 @@ ${item.path}` });
       setPrefetching(null);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [library, playingSet, playing, shown, current, mode, settings, device, entries]);
+  }, [library, playingSet, playing, folderNav, shown, current, mode, settings, device, entries]);
 
   const canKeepTranspose = extraTranspose !== 0 && library !== null && current?.kind === 'library';
 
@@ -1505,6 +1541,8 @@ ${item.path}` });
                 onCreate={createSong}
                 onRefresh={() => refresh(library)}
                 onClose={closeLibrary}
+                sort={libSort}
+                onSort={setLibSort}
               />
             ) : (
               <SetsPanel
@@ -1786,6 +1824,7 @@ ${item.path}` });
             {stage && playingSet && playing && page >= pageCount - 1 && playing.index < playingSet.items.length - 1 && (
               <div className="stage-next">Ensuite : {titleOf(playingSet.items[playing.index + 1])}</div>
             )}
+            {stage && folderNav?.next && page >= pageCount - 1 && <div className="stage-next">Ensuite : {folderNav.next.title}</div>}
             {stage && zoomBadge !== null && <div className="stage-zoom">{zoomBadge}</div>}
           </div>
           {stage && stageControls && (

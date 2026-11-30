@@ -10,15 +10,25 @@ interface Props {
   onCreate: (folder: string, title: string) => void;
   onRefresh: () => void;
   onClose: () => void;
+  sort: SortKey;
+  onSort: (sort: SortKey) => void;
 }
 
-type SortKey = 'title' | 'artist';
+export type SortKey = 'title' | 'artist';
+
+/** Ordre des morceaux d'un dossier : celui de la liste, et du passage au suivant / précédent. */
+export const compareSongs = (sort: SortKey) => (a: SongEntry, b: SongEntry) =>
+  sort === 'artist'
+    ? (a.artist ?? '~').localeCompare(b.artist ?? '~', 'fr') || a.title.localeCompare(b.title, 'fr')
+    : a.title.localeCompare(b.title, 'fr');
+
+/** Dossiers ouverts : tous fermés au démarrage, gardés quand le menu se referme. */
+const openFolders = new Set<string>();
 
 /** Liste des morceaux de la bibliothèque, par dossier, avec recherche. */
-export function LibraryPanel({ name, entries, selected, onSelect, onCreate, onRefresh, onClose }: Props) {
+export function LibraryPanel({ name, entries, selected, onSelect, onCreate, onRefresh, onClose, sort, onSort }: Props) {
   const [query, setQuery] = useState('');
-  const [sort, setSort] = useState<SortKey>('title');
-  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const [opened, setOpened] = useState<Set<string>>(() => new Set(openFolders));
   const [creating, setCreating] = useState(false);
   const [newTitle, setNewTitle] = useState('');
   const [newFolder, setNewFolder] = useState<string | null>('');
@@ -28,10 +38,7 @@ export function LibraryPanel({ name, entries, selected, onSelect, onCreate, onRe
   const groups = useMemo(() => {
     const words = normalizeText(query).split(/\s+/).filter(Boolean);
     const match = (e: SongEntry) => words.every((w) => e.searchText.includes(w));
-    const cmp = (a: SongEntry, b: SongEntry) =>
-      sort === 'artist'
-        ? (a.artist ?? '~').localeCompare(b.artist ?? '~', 'fr') || a.title.localeCompare(b.title, 'fr')
-        : a.title.localeCompare(b.title, 'fr');
+    const cmp = compareSongs(sort);
     const byFolder = new Map<string, SongEntry[]>();
     for (const e of entries.filter(match)) {
       const list = byFolder.get(e.folder) ?? [];
@@ -47,13 +54,11 @@ export function LibraryPanel({ name, entries, selected, onSelect, onCreate, onRe
   const count = groups.reduce((n, g) => n + g.list.length, 0);
   const conflicts = entries.filter((e) => isConflictCopy(e.path)).length;
 
-  const toggle = (folder: string) =>
-    setCollapsed((c) => {
-      const next = new Set(c);
-      if (next.has(folder)) next.delete(folder);
-      else next.add(folder);
-      return next;
-    });
+  const toggle = (folder: string) => {
+    if (openFolders.has(folder)) openFolders.delete(folder);
+    else openFolders.add(folder);
+    setOpened(new Set(openFolders));
+  };
 
   const submitNew = () => {
     const title = newTitle.trim();
@@ -119,7 +124,7 @@ export function LibraryPanel({ name, entries, selected, onSelect, onCreate, onRe
         <span className="spacer" />
         <label>
           Tri
-          <select value={sort} onChange={(e) => setSort(e.target.value as SortKey)}>
+          <select value={sort} onChange={(e) => onSort(e.target.value as SortKey)}>
             <option value="title">titre</option>
             <option value="artist">artiste</option>
           </select>
@@ -128,7 +133,7 @@ export function LibraryPanel({ name, entries, selected, onSelect, onCreate, onRe
 
       <div className="lib-list">
         {groups.map(({ folder, list }) => {
-          const closed = !searching && collapsed.has(folder);
+          const closed = !searching && !opened.has(folder);
           return (
             <div key={folder || '/'} className="lib-folder">
               <button className="lib-folder-head" onClick={() => toggle(folder)}>
