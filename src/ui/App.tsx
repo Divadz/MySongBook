@@ -827,6 +827,41 @@ ${item.path}` });
     pendingCaret.current = start + prefix.length + (marker >= 0 ? marker + selected.length : text.length);
   };
 
+  /**
+   * Ctrl + Maj + / commente les lignes sélectionnées (« # » devant, jamais
+   * affichées), Ctrl + : les décommente. Sur un clavier AZERTY, c'est la même
+   * touche, avec ou sans Maj. Les lignes vides ne sont pas touchées (elles
+   * séparent les paragraphes).
+   */
+  const onEditorKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+    const comment = e.shiftKey && (e.key === '/' || e.key === '?');
+    const uncomment = !e.shiftKey && e.key === ':';
+    if (!comment && !uncomment) return;
+    e.preventDefault();
+    const ta = e.currentTarget;
+    const text = ta.value;
+    let { selectionStart: start, selectionEnd: end } = ta;
+    // Sélection qui finit en début de ligne : cette ligne n'en fait pas partie.
+    if (end > start && text[end - 1] === '\n') end--;
+    const from = text.lastIndexOf('\n', start - 1) + 1;
+    const lineEnd = text.indexOf('\n', end);
+    const to = lineEnd < 0 ? text.length : lineEnd;
+    const lines = text.slice(from, to).split('\n');
+    const changed = lines
+      .map((l) => (!l.trim() ? l : comment ? `# ${l}` : l.replace(/^(\s*)# ?/, '$1')))
+      .join('\n');
+    if (changed === text.slice(from, to)) return;
+    ta.focus();
+    ta.setSelectionRange(from, to);
+    // execCommand garde l'annulation (Ctrl + Z) et déclenche onChange ; repli sans elle.
+    if (!document.execCommand('insertText', false, changed)) {
+      ta.setRangeText(changed, from, to, 'end');
+      setSource(ta.value);
+    }
+    ta.setSelectionRange(from, from + changed.length);
+  };
+
   const startDrag = (e: React.MouseEvent) => {
     e.preventDefault();
     const ws = workspaceRef.current;
@@ -1679,6 +1714,7 @@ ${item.path}` });
                   autoCapitalize="off"
                   autoComplete="off"
                   onChange={(e) => setSource(e.target.value)}
+                  onKeyDown={onEditorKeyDown}
                 />
                 {showHelp && <CheatSheet onInsert={insertDirective} onClose={() => setShowHelp(false)} />}
               </div>

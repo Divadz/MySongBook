@@ -147,7 +147,7 @@ export const DIRECTIVE_GROUPS: DirectiveGroup[] = [
       { syntax: '{highlight: …}', description: 'Commentaire surligné en gris.', snippet: '{highlight: §}', ownLine: true },
       {
         syntax: '# texte',
-        description: "Ligne de remarque dans le fichier, jamais affichée.",
+        description: "Ligne de remarque dans le fichier, jamais affichée. Ctrl + Maj + / commente les lignes sélectionnées, Ctrl + : les décommente.",
         snippet: '# §',
         ownLine: true,
       },
