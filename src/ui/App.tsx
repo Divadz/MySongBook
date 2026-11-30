@@ -138,6 +138,13 @@ export function App() {
     | { kind: 'library' | 'sample'; path: string }
     | { kind: 'note' | 'scratch'; path: string; text: string };
   const [current, setCurrent] = useState<Current | null>(null);
+  /**
+   * Morceau réellement affiché : `current` change dès qu'on en choisit un autre,
+   * mais le précédent reste à l'écran le temps de lire le fichier. Son zoom et sa
+   * vue (texte ou PDF) suivent donc celui-ci, sinon l'ancien morceau serait
+   * remis en page avec le zoom du nouveau avant de disparaître.
+   */
+  const [shown, setShown] = useState<Current | null>(null);
   /** Page à rouvrir au démarrage (reprise), jusqu'à ce que le morceau soit mis en page. */
   const resumePage = useRef<number | null>(null);
   const resumeArmed = useRef(false);
@@ -452,7 +459,10 @@ ${item.path}` });
         setSource(t);
         setSavedSource(t);
         setExtraTranspose(0);
-        setPage(resumePage.current ?? 0);
+        setShown(current);
+        // Retour au morceau précédent : directement sur sa dernière page (ramenée au
+        // nombre de pages réel dès la mise en page, avant l'affichage).
+        setPage(resumePage.current ?? (wantLastPage.current ? Number.MAX_SAFE_INTEGER : 0));
         if (resumePage.current !== null) {
           resumeArmed.current = true;
           window.setTimeout(() => (resumePage.current = null), 3000);
@@ -1344,9 +1354,10 @@ ${item.path}` });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [current]);
 
-  const isPdf = currentEntry?.kind === 'pdf';
+  const shownEntry = shown?.kind === 'library' ? entries.find((e) => e.path === shown.path) : undefined;
+  const isPdf = shownEntry?.kind === 'pdf';
   /** Clé du zoom propre au morceau : chemin dans la bibliothèque, ou échantillon. */
-  const zoomKey = current?.kind === 'library' ? current.path : current ? `${current.kind}:${current.path}` : '';
+  const zoomKey = shown?.kind === 'library' ? shown.path : shown ? `${shown.kind}:${shown.path}` : '';
   const songScale = probeScale ?? songFontScale(device, zoomKey);
   const songZoomed = zoomKey in device.songZoom;
   const songDevice = useMemo(() => ({ ...device, fontScale: songScale }), [device, songScale]);
@@ -1622,11 +1633,11 @@ ${item.path}` });
           >
             {isPdf ? (
               library &&
-              current?.kind === 'library' && (
+              shown?.kind === 'library' && (
                 <div className="page-scaler" style={scalerStyle}>
                   <PdfView
                     library={library}
-                    path={current.path}
+                    path={shown.path}
                     crop={pageCrop}
                     device={device}
                     scale={scale}
