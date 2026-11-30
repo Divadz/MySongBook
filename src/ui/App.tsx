@@ -835,8 +835,11 @@ ${item.path}` });
    */
   const onEditorKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
-    const comment = e.shiftKey && (e.key === '/' || e.key === '?');
-    const uncomment = !e.shiftKey && e.key === ':';
+    // Touche « : / » de l'AZERTY (code Period) ou « / » du QWERTY (code Slash), quel
+    // que soit le caractère que le navigateur annonce avec Ctrl enfoncé.
+    const slashKey = e.code === 'Period' || e.code === 'Slash' || e.code === 'NumpadDivide';
+    const comment = e.shiftKey && (e.key === '/' || e.key === '?' || slashKey);
+    const uncomment = !e.shiftKey && (e.key === ':' || e.code === 'Period');
     if (!comment && !uncomment) return;
     e.preventDefault();
     const ta = e.currentTarget;
