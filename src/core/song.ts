@@ -360,7 +360,7 @@ export function parseSong(source: string, extraTranspose = 0): SongModel {
         handled = true;
       } else if (name === 'chorus') {
         closeSection();
-        blocks.push({ kind: 'chorusRef', label: value.trim() || 'Refrain', source });
+        blocks.push({ kind: 'chorusRef', label: value.trim() || 'REFRAIN', source });
         handled = true;
       } else if (name in COMMENT_STYLES) {
         const style = COMMENT_STYLES[name];
