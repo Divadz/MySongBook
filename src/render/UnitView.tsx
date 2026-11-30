@@ -230,6 +230,8 @@ export function UnitView({ unit, settings, device, columnWidthMm, transpose, onC
         );
       }
       if (!settings.showChords && line.chordsOnly) return <div style={{ height: 0 }} />;
+      // Ligne sans aucun accord : pas de rangée d'accords vide au-dessus des paroles.
+      const showChords = settings.showChords && line.items.some((it) => it.chords.trim());
       return (
         <FitLine
           className={`u-line ${line.chordsOnly ? 'chords-only' : ''}`}
@@ -241,9 +243,9 @@ export function UnitView({ unit, settings, device, columnWidthMm, transpose, onC
             // passe à la ligne entre deux mots, l'accord toujours au-dessus de sa syllabe.
             const words = it.lyrics.match(/\S*\s*/g)?.filter(Boolean) ?? [];
             if (words.length === 0) words.push('');
-            const beforeChord = settings.showChords && !!line.items[i + 1]?.chords;
+            const beforeChord = showChords && !!line.items[i + 1]?.chords;
             // Accords sans paroles écrits d'un bloc (« [Gdim7/E | Edim7/C# | …] ») : un bloc par accord.
-            if (!it.lyrics.trim() && /\s/.test(it.chords.trim()) && settings.showChords) {
+            if (!it.lyrics.trim() && /\s/.test(it.chords.trim()) && showChords) {
               return it.chords
                 .trim()
                 .split(/\s+/)
@@ -260,7 +262,7 @@ export function UnitView({ unit, settings, device, columnWidthMm, transpose, onC
               const chord = k === 0 ? it.chords : '';
               return (
                 <span className="pair" key={`${i}.${k}`}>
-                  {settings.showChords && (
+                  {showChords && (
                     <span className={chord ? 'chord' : 'chord empty'} style={css(S.chords, scale, false)}>
                       {chord || ' '}
                     </span>
